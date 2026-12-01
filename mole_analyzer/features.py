@@ -22,7 +22,7 @@ and measures pixel-level overlap, which is what "symmetry" should mean.
 from __future__ import annotations
 
 import warnings
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 import cv2
 import numpy as np
@@ -46,6 +46,8 @@ class ABCDFeatures:
     diameter_px: float
     diameter_mm: float
     diameter_is_estimated: bool     # True if no calibration was provided
+    # Dominant lesion colors, largest share first: [{"rgb": [r, g, b], "share": 0.42}, ...]
+    color_palette: list[dict] = field(default_factory=list)
 
 
 def compute_asymmetry(mask: np.ndarray) -> float:
@@ -124,6 +126,17 @@ def compute_color_variation(image_rgb: np.ndarray, mask: np.ndarray, max_cluster
     Returns (cluster_count, variation_score) where variation_score is a
     0-1 normalized value combining cluster count and color variance.
     """
+    count, score, _ = analyze_colors(image_rgb, mask, max_clusters)
+    return count, score
+
+
+def analyze_colors(
+    image_rgb: np.ndarray, mask: np.ndarray, max_clusters: int = 5
+) -> tuple[int, float, list[dict]]:
+    """
+    Same as compute_color_variation, plus the chosen clusters' mean colors
+    and pixel shares (largest first) as a palette.
+    """
     pixels = image_rgb[mask > 0].astype(np.float32)
     if len(pixels) > _MAX_COLOR_SAMPLES:
         rng = np.random.default_rng(42)
@@ -132,9 +145,11 @@ def compute_color_variation(image_rgb: np.ndarray, mask: np.ndarray, max_cluster
     n_unique = len(np.unique(pixels.reshape(-1, 3), axis=0))
     effective_max_k = max(1, min(max_clusters, n_unique))
     if effective_max_k == 1:
-        return 1, 0.0
+        mean = pixels.mean(axis=0) if len(pixels) else np.zeros(3)
+        return 1, 0.0, [{"rgb": [int(round(v)) for v in mean], "share": 1.0}]
 
     inertias = []
+    models = []
     with warnings.catch_warnings():
         # Near-duplicate colors can make k-means find fewer distinct clusters
         # than requested; that's expected here and handled by the elbow step.
@@ -143,6 +158,7 @@ def compute_color_variation(image_rgb: np.ndarray, mask: np.ndarray, max_cluster
             km = KMeans(n_clusters=k, n_init=4, random_state=42)
             km.fit(pixels)
             inertias.append(km.inertia_)
+            models.append(km)
 
     # Simple elbow heuristic: pick the smallest k where adding another
     # cluster reduces inertia by less than 15% of the first-step drop.
@@ -160,7 +176,13 @@ def compute_color_variation(image_rgb: np.ndarray, mask: np.ndarray, max_cluster
     variance_component = min(variance / 3000.0, 1.0)  # empirically scaled
     variation_score = float(np.clip(0.6 * cluster_component + 0.4 * variance_component, 0.0, 1.0))
 
-    return chosen_k, variation_score
+    chosen = models[chosen_k - 1]
+    shares = np.bincount(chosen.labels_, minlength=chosen_k) / len(pixels)
+    palette = [
+        {"rgb": [int(round(v)) for v in chosen.cluster_centers_[i]], "share": round(float(shares[i]), 3)}
+        for i in np.argsort(-shares)
+    ]
+    return chosen_k, variation_score, palette
 
 
 def compute_diameter(contour: np.ndarray, pixels_per_mm: float | None = None) -> tuple[float, float, bool]:
@@ -197,7 +219,7 @@ def extract_abcd_features(
     """Convenience wrapper that runs all feature extractors at once."""
     asymmetry = compute_asymmetry(mask)
     border = compute_border_irregularity(contour)
-    n_clusters, color_score = compute_color_variation(image_rgb, mask)
+    n_clusters, color_score, palette = analyze_colors(image_rgb, mask)
     diameter_px, diameter_mm, is_estimated = compute_diameter(contour, pixels_per_mm)
 
     return ABCDFeatures(
@@ -208,4 +230,5 @@ def extract_abcd_features(
         diameter_px=diameter_px,
         diameter_mm=diameter_mm,
         diameter_is_estimated=is_estimated,
+        color_palette=palette,
     )

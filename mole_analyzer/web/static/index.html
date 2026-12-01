@@ -1,0 +1,153 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>DermaVision</title>
+  <meta name="description" content="ABCDE skin-lesion analysis with classical computer vision.">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@500;600&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="/static/styles.css">
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Ccircle cx='16' cy='16' r='13' fill='none' stroke='%2322d3ee' stroke-width='3'/%3E%3Ccircle cx='16' cy='16' r='5' fill='%2322d3ee'/%3E%3C/svg%3E">
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <svg class="logo" viewBox="0 0 32 32" aria-hidden="true">
+        <circle cx="16" cy="16" r="13" fill="none" stroke="currentColor" stroke-width="2.5" stroke-dasharray="6 3"/>
+        <circle cx="16" cy="16" r="6" fill="currentColor"/>
+      </svg>
+      <span class="brand-name">Derma<span>Vision</span></span>
+      <span class="brand-tag">ABCDE lesion analysis</span>
+    </div>
+    <div class="topbar-actions">
+      <label class="btn btn-primary" for="file-input">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 16V4m0 0-4 4m4-4 4 4M4 16v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2"/></svg>
+        Upload photo
+      </label>
+      <input id="file-input" type="file" accept="image/*" hidden>
+    </div>
+  </header>
+
+  <main class="layout">
+    <section class="stage-col">
+      <div class="panel stage-panel">
+        <div class="panel-head">
+          <div>
+            <h2 id="stage-title">Image</h2>
+            <p id="stage-sub" class="muted">Drop a photo or pick a sample to begin.</p>
+          </div>
+          <span id="select-hint" class="chip chip-ghost" hidden>
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/></svg>
+            Drag on the image to refine the selection
+          </span>
+        </div>
+
+        <div id="stage" class="stage empty">
+          <div id="dropzone" class="dropzone">
+            <div class="drop-icon">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 16V4m0 0-4 4m4-4 4 4M4 16v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2"/></svg>
+            </div>
+            <p class="drop-title">Drop a dermoscopy or close-up photo</p>
+            <p class="muted">JPG, PNG, WebP. Images are analyzed locally on this server.</p>
+          </div>
+          <div id="figure" class="figure" hidden>
+            <img id="photo" alt="Lesion photo being analyzed" draggable="false">
+            <svg id="overlay" class="overlay" preserveAspectRatio="none" aria-hidden="true">
+              <defs>
+                <mask id="sel-mask">
+                  <rect id="sel-mask-bg" x="0" y="0" width="100%" height="100%" fill="white"/>
+                  <rect id="sel-mask-hole" fill="black"/>
+                </mask>
+              </defs>
+              <rect id="sel-shade" x="0" y="0" width="100%" height="100%" mask="url(#sel-mask)"/>
+              <rect id="sel-rect" class="sel-rect"/>
+              <circle id="enc-circle" class="enc-circle"/>
+              <polygon id="contour" class="contour"/>
+              <g id="diam-label" class="diam-label"><rect rx="6"/><text/></g>
+            </svg>
+            <div id="scan" class="scan" hidden><div class="scan-line"></div></div>
+          </div>
+        </div>
+        <div id="error" class="error" role="alert" hidden></div>
+      </div>
+
+      <div class="panel">
+        <div class="panel-head">
+          <div>
+            <h2>Samples</h2>
+            <p class="muted">Real dermoscopy images from the <a href="https://www.isic-archive.com" target="_blank" rel="noopener">ISIC Archive</a> (CC-0), labeled with the diagnosis recorded in the archive.</p>
+          </div>
+        </div>
+        <div id="samples" class="samples"></div>
+      </div>
+
+      <section class="panel pipeline-panel" id="pipeline-panel" hidden>
+        <div class="panel-head">
+          <div>
+            <h2>Pipeline</h2>
+            <p class="muted">Each stage of the classical CV pipeline for this image.</p>
+          </div>
+        </div>
+        <div id="pipeline" class="pipeline"></div>
+      </section>
+    </section>
+
+    <section class="results-col">
+      <div class="panel results-panel">
+        <div id="results-empty" class="results-empty">
+          <div class="ring-skeleton"></div>
+          <p>Results appear here once an image is analyzed.</p>
+        </div>
+
+        <div id="results" hidden>
+          <div class="overall">
+            <div class="gauge">
+              <svg viewBox="0 0 120 120">
+                <circle class="gauge-track" cx="60" cy="60" r="50"/>
+                <circle id="gauge-fill" class="gauge-fill" cx="60" cy="60" r="50"/>
+              </svg>
+              <div class="gauge-center">
+                <div id="overall-score" class="gauge-value">0.00</div>
+                <div class="gauge-unit">risk score</div>
+              </div>
+            </div>
+            <div class="overall-text">
+              <div class="eyebrow">Overall assessment</div>
+              <div id="overall-band" class="band-chip">-</div>
+              <p id="overall-blurb" class="muted small"></p>
+            </div>
+          </div>
+
+          <div id="criteria" class="criteria"></div>
+
+          <div class="calibrate">
+            <label for="ppm">Scale <span class="muted">(pixels per mm)</span></label>
+            <div class="calibrate-row">
+              <input id="ppm" type="number" min="0" step="0.1" placeholder="Not calibrated">
+              <button id="apply-ppm" class="btn btn-ghost" type="button">Apply</button>
+            </div>
+            <p class="muted small">With a ruler in frame, enter its pixels per mm to measure diameter (D). Without it, D is left out of the score.</p>
+          </div>
+
+          <div class="results-actions">
+            <button id="export" class="btn btn-ghost" type="button">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4v12m0 0 4-4m-4 4-4-4M4 20h16"/></svg>
+              Export JSON
+            </button>
+            <span id="timing" class="muted small mono"></span>
+          </div>
+        </div>
+      </div>
+    </section>
+
+  </main>
+
+  <footer class="footer">
+    <p><strong>Not a medical device.</strong> DermaVision is an educational computer-vision project. It is not clinically validated and does not diagnose melanoma or any other condition. If a lesion concerns you, see a dermatologist.</p>
+  </footer>
+
+  <script src="/static/app.js"></script>
+</body>
+</html>

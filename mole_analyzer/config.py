@@ -16,6 +16,16 @@ class SegmentationConfig:
     min_contour_area: int = 150
     # Gaussian blur kernel applied before thresholding to reduce noise
     blur_kernel_size: int = 5
+    # Near-black pixels (L* on OpenCV's 0-255 scale) connected to the image
+    # edge are treated as dermatoscope vignette / frame, not lesion
+    fov_dark_threshold: int = 20
+    # Hair removal (black-hat + inpainting) before thresholding
+    remove_hair: bool = True
+    hair_threshold: int = 12
+    # Minimum L* spread inside the field of view to attempt segmentation
+    min_contrast: int = 10
+    # Outline smoothing strength, as a fraction of sqrt(lesion area)
+    smooth_fraction: float = 0.01
 
 
 @dataclass(frozen=True)
