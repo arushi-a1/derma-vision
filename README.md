@@ -4,9 +4,10 @@
 
 A classical computer-vision pipeline that measures the dermatological
 **ABCDE rule** (Asymmetry, Border irregularity, Color variation, Diameter,
-Evolution) on skin-lesion photos. It has a web app, a CLI, a JSON API and a
-test suite. No deep learning: every step is an explainable image-processing
-algorithm whose output is shown to the user.
+Evolution) on skin-lesion photos, then scores melanoma risk with a small,
+interpretable model fitted on HAM10000. It has a web app, a CLI, a JSON API
+and a test suite. No deep learning: every step is an explainable
+image-processing algorithm whose output is shown to the user.
 
 > ⚠️ **Disclaimer:** This project is an educational computer-vision
 > portfolio piece. It is **not a medical device**, has **not been
@@ -23,10 +24,28 @@ view. [Full-quality MP4](docs/demo/dermavision-demo.mp4).
 
 ![Analysis view with lesion contour, ABCD scores and pipeline stages](docs/demo/dermavision-analysis.png)
 
+## Results
+
+On a held-out, lesion-level test split of **HAM10000** (2,669 dermoscopy
+images, 2,103 lesions, 14.3% melanoma), melanoma vs. nevus:
+
+| | ROC-AUC [95% CI] | Sensitivity | Specificity |
+|---|---|---|---|
+| Original version (hand-set ABCD weights) | 0.630 [0.59–0.67] | 82.5% | 31.0% |
+| **Current version (deployed)** | **0.755 [0.72–0.79]** | **82.5%** | **53.0%** |
+
+ΔAUC **+0.124** [+0.089, +0.157] on identical test images (paired
+bootstrap). Sensitivity and specificity are at the app's "Elevated concern"
+cutoff, which was frozen on the training split. About a quarter to a third
+of the gain comes from the new segmentation and features (+0.03 to +0.04
+AUC, depending on whether the weights are hand-set or learned). The rest
+comes from learning the weights. Full protocol, ROC curves, error analysis and reproduction
+steps: **[eval/README.md](eval/README.md)**.
+
 ## How it works
 
 ```
-photo ─► field of view ─► hair removal ─► Otsu on L* ─► cleanup + smoothing ─► ABCD features ─► weighted score
+photo ─► field of view ─► hair removal ─► Otsu on L* ─► cleanup + smoothing ─► ABCD features ─► learned score
          (drop vignette)   (black-hat +     (within FOV)   (pick central region,
                             inpainting)                     fill holes)
 ```
@@ -63,11 +82,15 @@ lens and a very faint lesion.
 | **D** Diameter | Minimum enclosing circle; mm only with a pixels-per-mm calibration | > 6 mm flagged |
 | **E** Evolution | `analyze_pair()` diffs two analyses of the same lesion over time | per-feature deltas |
 
-The criteria are combined into a **weighted score and risk band**
-(Low / Moderate / Elevated concern). It is not a binary "cancer or not"
-call. Without calibration, diameter is reported as "Not assessed" and left
-out of the score rather than guessed. All thresholds and weights live in
-[config.py](mole_analyzer/config.py).
+**Scoring** ([scoring.py](mole_analyzer/scoring.py)). A logistic
+regression over the A, B and C features gives the overall score. Its
+weights ([model.json](mole_analyzer/model.json)) and both band thresholds
+were fitted on the HAM10000 training split only. **Elevated concern** is
+the 85%-sensitivity cutoff and **Moderate** the 95% one. Asymmetry and
+color variation carry most of the weight. Diameter is shown, measured in mm
+when you give a pixels-per-mm scale, but it isn't scored, since HAM10000
+has no physical scale to learn from. The result is a risk band, not a
+diagnosis.
 
 ## Getting started
 
@@ -128,15 +151,18 @@ for criterion in result.criteria:
 derma-vision/
 ├── main.py                   # Web app (default) and CLI entry point
 ├── mole_analyzer/
-│   ├── config.py             # Tunable thresholds and weights, all in one place
+│   ├── config.py             # Segmentation settings and per-criterion display thresholds
 │   ├── segmentation.py       # FOV masking, hair removal, Otsu, contour cleanup
 │   ├── features.py           # ABCD feature extraction
 │   ├── analyzer.py           # Orchestration, scoring, risk banding
+│   ├── scoring.py            # Learned overall score + bands (loads model.json)
+│   ├── model.json            # Weights and thresholds fitted on HAM10000 train split
 │   ├── report.py             # JSON / text / annotated-image export
 │   └── web/
 │       ├── app.py            # FastAPI service
 │       └── static/           # Single-page UI (HTML/CSS/JS, no build step) + ISIC samples
-├── tests/                    # 37 tests: features, analyzer, reports, CLI, API
+├── eval/                     # HAM10000 download, held-out evaluation, ROC, error analysis
+├── tests/                    # 39 tests: features, scoring, analyzer, reports, CLI, API
 ├── docs/demo/                # Demo recording and screenshot
 └── .github/workflows/        # CI on Python 3.10-3.12
 ```
@@ -156,11 +182,17 @@ coordinate mapping for downscaled uploads.
 
 ## Limitations and next steps
 
-- **The risk thresholds are hand-picked, not calibrated.** On the ISIC
-  sample above, nevi and melanomas overlap heavily in overall score, so
-  the band should not be read as a predictor. The next step is to evaluate
-  on a larger labeled ISIC set, report ROC-AUC and sensitivity/specificity,
-  and fit the weights and cutoffs to it.
+- **AUC 0.76 is a transparent baseline, not a diagnostic tool.** It's
+  well below deep-learning classifiers on the same data, and it was
+  evaluated on one dataset (HAM10000), so performance on other cameras,
+  populations and skin types is unknown.
+- **It misses symmetric melanomas.** The 67 melanomas missed at the
+  "Elevated" cutoff are markedly more symmetric than the ones caught, the
+  known blind spot of the ABCDE rule. Most false alarms are atypical nevi
+  that dermatologists also chose to biopsy (see the
+  [error analysis](eval/README.md#what-the-model-learned-and-where-it-fails)).
+- Natural next steps: a CNN alongside the ABCD features (keeping them for
+  interpretability), and external validation on another ISIC collection.
 - Otsu thresholding struggles with very low-contrast lesions; a trained
   segmentation model (e.g. U-Net) would handle these.
 - The color criterion could use a Gaussian Mixture Model with BIC instead
