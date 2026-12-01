@@ -28,8 +28,29 @@ class SegmentationError(Exception):
 @dataclass
 class SegmentationResult:
     mask: np.ndarray          # uint8 binary mask, 255 = lesion
-    contour: np.ndarray       # OpenCV contour (largest valid region)
+    contour: np.ndarray       # OpenCV contour of the selected lesion region
     image_rgb: np.ndarray     # original image as RGB ndarray, for downstream use
+
+
+def _pick_lesion_contour(contours: list[np.ndarray], shape: tuple[int, int]) -> np.ndarray:
+    """
+    Chooses the lesion among several dark regions.
+
+    The user crops around the lesion, so the crop center is a strong prior:
+    prefer regions that contain the center (largest first), otherwise the
+    region whose border is nearest to it. Picking simply the largest dark
+    region would let a shadow, a vignette corner or a dark edge of the crop
+    beat a smaller lesion in the middle.
+    """
+    h, w = shape
+    center = ((w - 1) / 2.0, (h - 1) / 2.0)
+
+    def score(c: np.ndarray) -> tuple[float, float]:
+        # Signed distance: positive inside, negative outside the contour.
+        dist = cv2.pointPolygonTest(c, center, True)
+        return (min(dist, 0.0), cv2.contourArea(c))
+
+    return max(contours, key=score)
 
 
 def segment_lesion(image_rgb: np.ndarray) -> SegmentationResult:
@@ -75,12 +96,13 @@ def segment_lesion(image_rgb: np.ndarray) -> SegmentationResult:
             "the lesion with more surrounding skin for contrast."
         )
 
-    contour = max(contours, key=cv2.contourArea)
-    if cv2.contourArea(contour) < SEGMENTATION.min_contour_area:
+    candidates = [c for c in contours if cv2.contourArea(c) >= SEGMENTATION.min_contour_area]
+    if not candidates:
         raise SegmentationError(
             "Detected region is too small to be a reliable lesion contour. "
             "Try a higher-resolution crop."
         )
+    contour = _pick_lesion_contour(candidates, image_rgb.shape[:2])
 
     # Rebuild a clean mask containing only the selected contour so that
     # downstream feature extraction isn't polluted by smaller artifacts.

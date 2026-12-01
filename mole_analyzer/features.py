@@ -21,18 +21,20 @@ and measures pixel-level overlap, which is what "symmetry" should mean.
 
 from __future__ import annotations
 
-from dataclasses import dataclass
-
 import warnings
+from dataclasses import dataclass
 
 import cv2
 import numpy as np
 from sklearn.cluster import KMeans
 from sklearn.exceptions import ConvergenceWarning
 
-warnings.filterwarnings("ignore", category=ConvergenceWarning)
-
 from .config import CALIBRATION
+
+# Cap on how many in-lesion pixels are fed to k-means. Large, high-resolution
+# crops can contain millions of pixels; a random sample gives the same
+# clusters far faster.
+_MAX_COLOR_SAMPLES = 5000
 
 
 @dataclass
@@ -48,30 +50,37 @@ class ABCDFeatures:
 
 def compute_asymmetry(mask: np.ndarray) -> float:
     """
-    Measures shape asymmetry by flipping the lesion mask across the
-    vertical and horizontal axes through its centroid and computing the
-    fraction of non-overlapping area (a Jaccard-distance-like measure),
-    averaged across both axes.
+    Measures shape asymmetry by mirroring the lesion mask across its two
+    principal axes (the major/minor axes from image moments, through the
+    centroid) and computing the fraction of non-overlapping area
+    (1 - IoU), averaged across both axes.
+
+    Using the lesion's own principal axes -- rather than the image's x/y
+    axes -- means a symmetric lesion that happens to be photographed at an
+    angle (e.g. a tilted ellipse) is still scored as symmetric.
 
     Returns a value in [0, 1]; 0 = perfectly symmetric.
     """
-    ys, xs = np.nonzero(mask)
-    if len(xs) == 0:
+    binary = (mask > 0).astype(np.uint8)
+    moments = cv2.moments(binary, binaryImage=True)
+    if moments["m00"] == 0:
         return 1.0
 
-    cx, cy = xs.mean(), ys.mean()
-    h, w = mask.shape
+    cx = moments["m10"] / moments["m00"]
+    cy = moments["m01"] / moments["m00"]
+    # Orientation of the major axis relative to the image x-axis.
+    theta = 0.5 * np.arctan2(2 * moments["mu11"], moments["mu20"] - moments["mu02"])
 
-    # Vertical-axis flip (left-right mirror about centroid x)
-    m1 = cv2.getRotationMatrix2D((cx, cy), 0, 1)
-    flipped_lr = cv2.flip(mask, 1)
-    # Re-align the flipped image so its centroid matches the original
-    shift_x = int(round(2 * (cx - w / 2)))
-    flipped_lr = np.roll(flipped_lr, shift_x, axis=1)
-
-    flipped_tb = cv2.flip(mask, 0)
-    shift_y = int(round(2 * (cy - h / 2)))
-    flipped_tb = np.roll(flipped_tb, shift_y, axis=0)
+    # Rotate so the major axis is horizontal and move the centroid to the
+    # exact center of a canvas large enough that nothing gets clipped.
+    # Mirroring that canvas with cv2.flip then mirrors about the centroid.
+    h, w = binary.shape
+    side = int(np.ceil(np.hypot(h, w))) + 2
+    center = (side - 1) / 2.0
+    rot = cv2.getRotationMatrix2D((cx, cy), np.degrees(theta), 1.0)
+    rot[0, 2] += center - cx
+    rot[1, 2] += center - cy
+    aligned = cv2.warpAffine(binary, rot, (side, side), flags=cv2.INTER_NEAREST)
 
     def overlap_distance(a: np.ndarray, b: np.ndarray) -> float:
         a_bool = a > 0
@@ -80,12 +89,11 @@ def compute_asymmetry(mask: np.ndarray) -> float:
         if union == 0:
             return 1.0
         intersection = np.logical_and(a_bool, b_bool).sum()
-        iou = intersection / union
-        return 1.0 - iou
+        return 1.0 - intersection / union
 
-    d_vertical = overlap_distance(mask, flipped_lr)
-    d_horizontal = overlap_distance(mask, flipped_tb)
-    return float(np.clip((d_vertical + d_horizontal) / 2, 0.0, 1.0))
+    d_major = overlap_distance(aligned, cv2.flip(aligned, 0))  # mirror across major axis
+    d_minor = overlap_distance(aligned, cv2.flip(aligned, 1))  # mirror across minor axis
+    return float(np.clip((d_major + d_minor) / 2, 0.0, 1.0))
 
 
 def compute_border_irregularity(contour: np.ndarray) -> float:
@@ -117,31 +125,33 @@ def compute_color_variation(image_rgb: np.ndarray, mask: np.ndarray, max_cluster
     0-1 normalized value combining cluster count and color variance.
     """
     pixels = image_rgb[mask > 0].astype(np.float32)
+    if len(pixels) > _MAX_COLOR_SAMPLES:
+        rng = np.random.default_rng(42)
+        pixels = pixels[rng.choice(len(pixels), _MAX_COLOR_SAMPLES, replace=False)]
+
     n_unique = len(np.unique(pixels.reshape(-1, 3), axis=0))
     effective_max_k = max(1, min(max_clusters, n_unique))
-    if len(pixels) < effective_max_k or effective_max_k == 1:
-        return effective_max_k, 0.0
+    if effective_max_k == 1:
+        return 1, 0.0
 
     inertias = []
-    labels_by_k = {}
-    for k in range(1, effective_max_k + 1):
-        km = KMeans(n_clusters=k, n_init=4, random_state=42)
-        km.fit(pixels)
-        inertias.append(km.inertia_)
-        labels_by_k[k] = km
+    with warnings.catch_warnings():
+        # Near-duplicate colors can make k-means find fewer distinct clusters
+        # than requested; that's expected here and handled by the elbow step.
+        warnings.simplefilter("ignore", ConvergenceWarning)
+        for k in range(1, effective_max_k + 1):
+            km = KMeans(n_clusters=k, n_init=4, random_state=42)
+            km.fit(pixels)
+            inertias.append(km.inertia_)
 
     # Simple elbow heuristic: pick the smallest k where adding another
     # cluster reduces inertia by less than 15% of the first-step drop.
-    if len(inertias) == 1:
-        chosen_k = 1
-    else:
-        first_drop = max(inertias[0] - inertias[1], 1e-6)
-        chosen_k = effective_max_k
-        for k in range(2, effective_max_k + 1):
-            drop = inertias[k - 2] - (inertias[k - 1] if k - 1 < len(inertias) else inertias[-1])
-            if drop < 0.15 * first_drop:
-                chosen_k = k - 1
-                break
+    first_drop = max(inertias[0] - inertias[1], 1e-6)
+    chosen_k = effective_max_k
+    for k in range(2, effective_max_k + 1):
+        if inertias[k - 2] - inertias[k - 1] < 0.15 * first_drop:
+            chosen_k = k - 1
+            break
 
     chosen_k = max(1, chosen_k)
     variance = float(np.mean(np.var(pixels, axis=0)))  # overall color spread

@@ -11,6 +11,7 @@ import pytest
 from mole_analyzer.features import (
     compute_asymmetry,
     compute_border_irregularity,
+    compute_color_variation,
     compute_diameter,
 )
 from mole_analyzer.segmentation import segment_lesion, SegmentationError
@@ -100,3 +101,49 @@ class TestDiameter:
         assert px == pytest.approx(120, abs=5)
         assert mm_calibrated == pytest.approx(px / 20.0)
         assert mm_default != mm_calibrated
+
+
+def make_ellipse_image(angle, size=300, axes=(100, 35), color=(60, 40, 30), bg=(210, 180, 160)):
+    img = np.full((size, size, 3), bg, dtype=np.uint8)
+    cv2.ellipse(img, (size // 2, size // 2), axes, angle, 0, 360, color, -1)
+    return img
+
+
+class TestAsymmetryRotationInvariance:
+    @pytest.mark.parametrize("angle", [0, 20, 35, 45, 70, 90, 135])
+    def test_rotated_ellipse_is_symmetric(self, angle):
+        # A symmetric shape must stay symmetric no matter how the photo
+        # is oriented; measuring along image axes used to score ~0.7 here.
+        score = compute_asymmetry(segment_lesion(make_ellipse_image(angle)).mask)
+        assert score < 0.1
+
+    def test_lesion_near_crop_edge(self):
+        img = np.full((200, 200, 3), (210, 180, 160), dtype=np.uint8)
+        cv2.circle(img, (45, 100), 40, (60, 40, 30), -1)
+        assert compute_asymmetry(segment_lesion(img).mask) < 0.1
+
+
+class TestLesionSelection:
+    def test_prefers_central_lesion_over_larger_dark_corner(self):
+        img = make_circle_image(size=300, radius=30)
+        img[:120, :120] = (40, 30, 25)  # dark vignette corner, larger than the lesion
+        seg = segment_lesion(img)
+        (cx, cy), radius = cv2.minEnclosingCircle(seg.contour)
+        assert abs(cx - 150) < 3 and abs(cy - 150) < 3
+        assert radius == pytest.approx(30, abs=3)
+
+
+class TestColorVariation:
+    def test_uniform_lesion_has_one_color(self):
+        img = make_circle_image()
+        count, score = compute_color_variation(img, segment_lesion(img).mask)
+        assert count == 1
+        assert score == 0.0
+
+    def test_multitone_lesion_has_more_colors(self):
+        img = make_circle_image()
+        cv2.circle(img, (100, 100), 20, (20, 10, 10), -1)
+        cv2.circle(img, (120, 90), 10, (150, 60, 60), -1)
+        count, score = compute_color_variation(img, segment_lesion(img).mask)
+        assert count >= 2
+        assert score > 0.0
