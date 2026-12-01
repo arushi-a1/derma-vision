@@ -1,0 +1,56 @@
+[
+  {
+    "id": "ISIC_0000039",
+    "file": "ISIC_0000039.jpg",
+    "diagnosis": "Benign nevus",
+    "license": "CC-0",
+    "attribution": "Anonymous",
+    "source": "https://api.isic-archive.com/images/ISIC_0000039/",
+    "confirmed_by": null
+  },
+  {
+    "id": "ISIC_0000001",
+    "file": "ISIC_0000001.jpg",
+    "diagnosis": "Benign nevus",
+    "license": "CC-0",
+    "attribution": "Anonymous",
+    "source": "https://api.isic-archive.com/images/ISIC_0000001/",
+    "confirmed_by": null
+  },
+  {
+    "id": "ISIC_0000016",
+    "file": "ISIC_0000016.jpg",
+    "diagnosis": "Benign nevus",
+    "license": "CC-0",
+    "attribution": "Anonymous",
+    "source": "https://api.isic-archive.com/images/ISIC_0000016/",
+    "confirmed_by": null
+  },
+  {
+    "id": "ISIC_0000160",
+    "file": "ISIC_0000160.jpg",
+    "diagnosis": "Melanoma",
+    "license": "CC-0",
+    "attribution": "Anonymous",
+    "source": "https://api.isic-archive.com/images/ISIC_0000160/",
+    "confirmed_by": "histopathology"
+  },
+  {
+    "id": "ISIC_0000159",
+    "file": "ISIC_0000159.jpg",
+    "diagnosis": "Melanoma",
+    "license": "CC-0",
+    "attribution": "Anonymous",
+    "source": "https://api.isic-archive.com/images/ISIC_0000159/",
+    "confirmed_by": "histopathology"
+  },
+  {
+    "id": "ISIC_0000002",
+    "file": "ISIC_0000002.jpg",
+    "diagnosis": "Melanoma",
+    "license": "CC-0",
+    "attribution": "Anonymous",
+    "source": "https://api.isic-archive.com/images/ISIC_0000002/",
+    "confirmed_by": "histopathology"
+  }
+]

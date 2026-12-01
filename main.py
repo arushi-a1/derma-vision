@@ -1,8 +1,9 @@
 """
-Entry point for the Mole Analyzer project.
+Entry point for DermaVision.
 
 Usage:
-    python main.py                     # launch the GUI
+    python main.py                     # start the web app and open it in a browser
+    python main.py --port 9000 --no-browser
     python main.py --cli path.jpg      # run a headless analysis on an image
     python main.py --cli path.jpg --ppm 12.5 --out results/
 """
@@ -48,11 +49,27 @@ def run_cli(image_path: str, pixels_per_mm: float | None, out_dir: str):
     print(f"\nReport written to {out_path.resolve()}")
 
 
+def run_web(host: str, port: int, open_browser: bool):
+    import threading
+    import webbrowser
+
+    import uvicorn
+
+    url = f"http://{host}:{port}"
+    print(f"DermaVision running at {url}  (Ctrl+C to stop)")
+    if open_browser:
+        threading.Timer(1.0, lambda: webbrowser.open(url)).start()
+    uvicorn.run("mole_analyzer.web.app:app", host=host, port=port, log_level="warning")
+
+
 def main():
-    parser = argparse.ArgumentParser(description="Mole Analyzer")
+    parser = argparse.ArgumentParser(description="DermaVision: ABCDE skin-lesion analysis")
     parser.add_argument("--cli", metavar="IMAGE_PATH", help="Run headless analysis on a single lesion image")
     parser.add_argument("--ppm", type=float, default=None, help="Calibration: pixels per millimeter")
     parser.add_argument("--out", default="output", help="Output directory for CLI report (default: ./output)")
+    parser.add_argument("--host", default="127.0.0.1", help="Web app host (default: 127.0.0.1)")
+    parser.add_argument("--port", type=int, default=8000, help="Web app port (default: 8000)")
+    parser.add_argument("--no-browser", action="store_true", help="Don't open a browser tab")
     args = parser.parse_args()
 
     if args.ppm is not None and args.ppm <= 0:
@@ -61,8 +78,7 @@ def main():
     if args.cli:
         run_cli(args.cli, args.ppm, args.out)
     else:
-        from mole_analyzer.gui import run
-        run()
+        run_web(args.host, args.port, not args.no_browser)
 
 
 if __name__ == "__main__":
