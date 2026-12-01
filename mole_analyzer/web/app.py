@@ -13,6 +13,7 @@ from __future__ import annotations
 import base64
 import io
 import json
+import time
 from pathlib import Path
 from typing import Optional
 
@@ -25,7 +26,7 @@ from PIL import Image, ImageOps, UnidentifiedImageError
 
 from ..analyzer import MoleAnalyzer
 from ..report import result_to_dict
-from ..segmentation import SegmentationError, remove_hair, segment_lesion
+from ..segmentation import SegmentationError, remove_hair
 
 STATIC_DIR = Path(__file__).parent / "static"
 SAMPLES_DIR = STATIC_DIR / "samples"
@@ -135,11 +136,12 @@ async def analyze(
     effective_ppm = pixels_per_mm * scale if pixels_per_mm else None
 
     crop_rgb = np.array(crop)
+    started = time.perf_counter()
     try:
-        result = MoleAnalyzer(pixels_per_mm=effective_ppm).analyze(crop)
-        seg = segment_lesion(crop_rgb)
+        result, seg = MoleAnalyzer(pixels_per_mm=effective_ppm).analyze_detailed(crop)
     except SegmentationError as e:
         raise HTTPException(status_code=422, detail=str(e))
+    analysis_ms = (time.perf_counter() - started) * 1000
 
     # Geometry in original-image pixel coordinates, for drawing over the photo.
     epsilon = 0.002 * cv2.arcLength(seg.contour, True)
@@ -154,6 +156,7 @@ async def analyze(
         box=[x0, y0, x1, y1],
         contour=contour_pts,
         enclosing_circle={"cx": cx / scale + x0, "cy": cy / scale + y0, "r": radius / scale},
+        analysis_ms=round(analysis_ms, 1),
         lesion_area_fraction=float(cv2.contourArea(seg.contour) / (crop_rgb.shape[0] * crop_rgb.shape[1])),
         pipeline=_pipeline_images(crop_rgb, seg.mask, seg.contour),
     )

@@ -198,7 +198,6 @@ async function analyze() {
 
   hideError();
   $("scan").hidden = false;
-  const started = performance.now();
   try {
     const [res] = await Promise.all([
       fetch("/api/analyze", { method: "POST", body: form }),
@@ -208,7 +207,7 @@ async function analyze() {
     if (id !== state.requestId) return; // a newer request superseded this one
     if (!res.ok) throw new Error(data.detail || "Analysis failed.");
     state.lastResult = data;
-    render(data, performance.now() - started);
+    render(data);
   } catch (err) {
     if (id === state.requestId) showError(err.message);
   } finally {
@@ -217,14 +216,14 @@ async function analyze() {
 }
 
 // ----------------------------------------------------------------- render
-function render(data, ms) {
+function render(data) {
   renderOverlay(data);
   renderOverall(data);
   renderCriteria(data);
   renderPipeline(data.pipeline);
   $("results-empty").hidden = true;
   $("results").hidden = false;
-  $("timing").textContent = `analyzed in ${Math.round(ms)} ms`;
+  $("timing").textContent = `analysis: ${Math.round(data.analysis_ms)} ms on server`;
 }
 
 function renderOverlay(data) {

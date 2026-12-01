@@ -42,7 +42,7 @@ class TestAnalyzer:
         large = MoleAnalyzer().analyze(Image.fromarray(make_circle_image(size=1200, radius=300)))
         for result in (small, large):
             assert criterion(result, "Diameter").band is RiskBand.NOT_ASSESSED
-            assert any("not assessed" in n.lower() for n in result.notes)
+            assert any("diameter was not measured" in n.lower() for n in result.notes)
         assert large.overall_score == pytest.approx(small.overall_score, abs=0.05)
 
     def test_calibrated_diameter_is_banded(self):
@@ -105,3 +105,25 @@ class TestCli:
         proc = self.run_cli("--cli", str(tmp_path / "x.png"), "--ppm", "0")
         assert proc.returncode != 0
         assert "--ppm" in proc.stderr
+
+
+class TestScoringModel:
+    def test_model_file_is_complete(self):
+        from mole_analyzer.scoring import _FEATURE_GETTERS, load_model
+        model = load_model()
+        assert set(model.features) <= set(_FEATURE_GETTERS)
+        assert len(model.mean) == len(model.scale) == len(model.coef) == len(model.features)
+        assert 0 < model.threshold_moderate < model.threshold_elevated < 1
+
+    def test_band_follows_model_thresholds(self):
+        from mole_analyzer.scoring import load_model
+        model = load_model()
+        for img in (make_circle_image(), make_star_image()):
+            result = MoleAnalyzer().analyze(Image.fromarray(img))
+            assert 0.0 <= result.overall_score <= 1.0
+            expected = (
+                RiskBand.ELEVATED if result.overall_score >= model.threshold_elevated
+                else RiskBand.MODERATE if result.overall_score >= model.threshold_moderate
+                else RiskBand.LOW
+            )
+            assert result.overall_band is expected

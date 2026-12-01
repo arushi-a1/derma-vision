@@ -16,7 +16,8 @@ from PIL import Image
 
 from .config import SCORING
 from .features import ABCDFeatures, extract_abcd_features
-from .segmentation import segment_lesion
+from .scoring import load_model
+from .segmentation import SegmentationResult, segment_lesion
 
 
 class RiskBand(str, Enum):
@@ -68,6 +69,10 @@ class MoleAnalyzer:
         self.pixels_per_mm = pixels_per_mm
 
     def analyze(self, image: Image.Image) -> AnalysisResult:
+        return self.analyze_detailed(image)[0]
+
+    def analyze_detailed(self, image: Image.Image) -> tuple[AnalysisResult, SegmentationResult]:
+        """Like analyze(), but also returns the segmentation (mask + contour)."""
         image_rgb = np.array(image.convert("RGB"))
 
         seg = segment_lesion(image_rgb)
@@ -110,24 +115,27 @@ class MoleAnalyzer:
             self._diameter_verdict(features),
         ]
 
-        weights = {
-            "Asymmetry": SCORING.weight_asymmetry,
-            "Border irregularity": SCORING.weight_border,
-            "Color variation": SCORING.weight_color,
-            "Diameter": SCORING.weight_diameter,
-        }
-        scored = [c for c in criteria if c.band is not RiskBand.NOT_ASSESSED]
-        total_weight = sum(weights[c.name] for c in scored)
-        overall_score = sum(c.score * weights[c.name] for c in scored) / total_weight
-        overall_band = _band_from_thresholds(overall_score, SCORING.overall_low, SCORING.overall_high)
+        # Overall score from the model fitted and evaluated in eval/ (see scoring.py).
+        model = load_model()
+        overall_score = model.score(features)
+        if overall_score >= model.threshold_elevated:
+            overall_band = RiskBand.ELEVATED
+        elif overall_score >= model.threshold_moderate:
+            overall_band = RiskBand.MODERATE
+        else:
+            overall_band = RiskBand.LOW
 
-        notes = []
+        notes = [
+            "The overall score combines asymmetry and color features with weights "
+            "learned on HAM10000 dermoscopy images (held-out AUC 0.76; see "
+            "eval/README.md). Diameter is reported but not part of the score."
+        ]
         if features.diameter_is_estimated:
             notes.append(
-                "Diameter was not assessed and is excluded from the overall score "
-                "because no pixels-per-mm calibration was given. For a real "
-                "measurement, photograph a ruler at the same distance and pass its "
-                "pixels-per-mm scale (--ppm on the CLI, the calibration field in the GUI)."
+                "Diameter was not measured because no pixels-per-mm calibration was "
+                "given. For a real measurement, photograph a ruler at the same "
+                "distance and pass its pixels-per-mm scale (--ppm on the CLI, the "
+                "scale field in the web app)."
             )
         notes.append(
             "This tool provides an automated image-processing approximation of "
@@ -135,7 +143,7 @@ class MoleAnalyzer:
             "Any lesion of concern should be evaluated by a dermatologist."
         )
 
-        return AnalysisResult(
+        result = AnalysisResult(
             timestamp=datetime.now().isoformat(timespec="seconds"),
             features=features,
             criteria=criteria,
@@ -143,6 +151,7 @@ class MoleAnalyzer:
             overall_score=overall_score,
             notes=notes,
         )
+        return result, seg
 
     @staticmethod
     def _diameter_verdict(features: ABCDFeatures) -> CriterionVerdict:

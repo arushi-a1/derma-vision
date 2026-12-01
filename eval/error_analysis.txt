@@ -1,0 +1,19 @@
+deployed model, test AUC 0.755
+  @ Elevated           sens 0.825  spec 0.530  precision 0.226  F1 0.355  (TP 315 FN 67 TN 1211 FP 1076)
+  @ Moderate or above  sens 0.945  spec 0.285  precision 0.181  F1 0.303  (TP 361 FN 21 TN 651 FP 1636)
+
+mean feature values
+                       asymmetry        border   color_count   color_score  rel_diameter
+  melanoma caught          0.294         0.594         3.048         0.448         0.601   (n=315)
+  melanoma missed          0.132         0.374         2.925         0.412         0.471   (n=67)
+  nevus flagged            0.254         0.552         3.010         0.438         0.538   (n=1076)
+  nevus cleared            0.149         0.439         2.968         0.400         0.517   (n=1211)
+
+mean contribution to the model logit (coef x standardized value)
+  melanoma caught asymmetry +0.59  border -0.04  color_count -0.05  color_score +0.45
+  melanoma missed asymmetry -0.52  border +0.05  color_count +0.06  color_score -0.16
+
+nevus specificity by confirmation type
+  serial imaging showing no change    n= 1287  specificity 0.668
+  histopathology                      n=  816  specificity 0.338
+  single image expert consensus       n=  184  specificity 0.408

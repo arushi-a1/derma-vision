@@ -1,0 +1,38 @@
+{
+  "description": "Logistic regression over ABCD features, fit on the HAM10000 train split (see eval/README.md). Score = P(melanoma) under balanced class weights; not a calibrated probability.",
+  "features": [
+    "asymmetry",
+    "border",
+    "color_count",
+    "color_score"
+  ],
+  "mean": [
+    0.20828460441585042,
+    0.5042182416934682,
+    2.9915267534912915,
+    0.4212105213658014
+  ],
+  "scale": [
+    0.11721526420311733,
+    0.17811258612281045,
+    0.23818131349128,
+    0.041448063447069555
+  ],
+  "coef": [
+    0.8033214464407692,
+    -0.07192061380791323,
+    -0.22015443237667812,
+    0.6878302062940093
+  ],
+  "intercept": -0.24690519243520528,
+  "threshold_elevated": 0.3760472369515732,
+  "threshold_moderate": 0.2901794092030702,
+  "trained_on": {
+    "images": 6373,
+    "lesions": 4909,
+    "melanoma_images": 923,
+    "nevus_images": 5450,
+    "melanoma_fraction": 0.1448297505099639
+  },
+  "split": "lesion-level, stratified, 70/30, seed 42"
+}

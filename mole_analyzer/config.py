@@ -48,18 +48,9 @@ class ScoringConfig:
     # (6mm is the traditional ABCDE "pencil eraser" rule of thumb)
     diameter_mm_threshold: float = 6.0
 
-    # Relative weight of each criterion in the overall composite score.
-    # Diameter is left out (and the rest re-normalized) when no
-    # pixels-per-mm calibration is available, since the mm value would
-    # then rest on an assumed scale.
-    weight_asymmetry: float = 0.30
-    weight_border: float = 0.25
-    weight_color: float = 0.25
-    weight_diameter: float = 0.20
-
-    # Overall composite score cutoffs for the Low / Moderate / Elevated bands
-    overall_low: float = 0.25
-    overall_high: float = 0.45
+    # The overall score and its bands are not hand-set: they come from the
+    # model fitted on HAM10000 (mole_analyzer/model.json, see scoring.py).
+    # The thresholds above only band each criterion for display.
 
 
 @dataclass(frozen=True)

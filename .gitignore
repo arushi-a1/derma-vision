@@ -5,3 +5,5 @@ venv/
 .venv/
 output/
 .DS_Store
+eval/data/
+eval/*.csv
