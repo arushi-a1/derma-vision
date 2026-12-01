@@ -16,13 +16,14 @@ from PIL import Image
 
 from .config import SCORING
 from .features import ABCDFeatures, extract_abcd_features
-from .segmentation import SegmentationError, segment_lesion
+from .segmentation import segment_lesion
 
 
 class RiskBand(str, Enum):
     LOW = "Low concern"
     MODERATE = "Moderate concern"
     ELEVATED = "Elevated concern"
+    NOT_ASSESSED = "Not assessed"
 
 
 @dataclass
@@ -62,6 +63,8 @@ class MoleAnalyzer:
     """
 
     def __init__(self, pixels_per_mm: Optional[float] = None):
+        if pixels_per_mm is not None and pixels_per_mm <= 0:
+            raise ValueError("pixels_per_mm must be a positive number.")
         self.pixels_per_mm = pixels_per_mm
 
     def analyze(self, image: Image.Image) -> AnalysisResult:
@@ -92,40 +95,39 @@ class MoleAnalyzer:
             CriterionVerdict(
                 name="Color variation",
                 score=features.color_variation_score,
+                # Band on the number of distinct colors, which is what the
+                # clinical "C" criterion counts; the 0-1 score (clusters +
+                # spread) feeds the weighted composite.
                 band=_band_from_thresholds(
-                    features.color_variation_score,
-                    (SCORING.color_clusters_low - 1) / 4,
-                    (SCORING.color_clusters_high - 1) / 4,
+                    features.color_cluster_count,
+                    SCORING.color_clusters_low,
+                    SCORING.color_clusters_high,
                 ),
                 detail=(
                     f"{features.color_cluster_count} distinct color cluster(s) detected"
                 ),
             ),
-            CriterionVerdict(
-                name="Diameter",
-                score=min(features.diameter_mm / SCORING.diameter_mm_threshold, 2.0) / 2,
-                band=(
-                    RiskBand.LOW
-                    if features.diameter_mm <= SCORING.diameter_mm_threshold
-                    else RiskBand.ELEVATED
-                ),
-                detail=(
-                    f"{features.diameter_mm:.1f} mm"
-                    + (" (estimated, no calibration provided)" if features.diameter_is_estimated else "")
-                ),
-            ),
+            self._diameter_verdict(features),
         ]
 
-        weights = {"Asymmetry": 0.3, "Border irregularity": 0.25, "Color variation": 0.25, "Diameter": 0.2}
-        overall_score = sum(c.score * weights[c.name] for c in criteria)
-        overall_band = _band_from_thresholds(overall_score, 0.25, 0.45)
+        weights = {
+            "Asymmetry": SCORING.weight_asymmetry,
+            "Border irregularity": SCORING.weight_border,
+            "Color variation": SCORING.weight_color,
+            "Diameter": SCORING.weight_diameter,
+        }
+        scored = [c for c in criteria if c.band is not RiskBand.NOT_ASSESSED]
+        total_weight = sum(weights[c.name] for c in scored)
+        overall_score = sum(c.score * weights[c.name] for c in scored) / total_weight
+        overall_band = _band_from_thresholds(overall_score, SCORING.overall_low, SCORING.overall_high)
 
         notes = []
         if features.diameter_is_estimated:
             notes.append(
-                "Diameter is an estimate. For an accurate measurement, include a "
-                "reference object of known size (e.g. a ruler) in the photo and "
-                "pass its pixels-per-mm scale to MoleAnalyzer."
+                "Diameter was not assessed and is excluded from the overall score "
+                "because no pixels-per-mm calibration was given. For a real "
+                "measurement, photograph a ruler at the same distance and pass its "
+                "pixels-per-mm scale (--ppm on the CLI, the calibration field in the GUI)."
             )
         notes.append(
             "This tool provides an automated image-processing approximation of "
@@ -140,6 +142,30 @@ class MoleAnalyzer:
             overall_band=overall_band,
             overall_score=overall_score,
             notes=notes,
+        )
+
+    @staticmethod
+    def _diameter_verdict(features: ABCDFeatures) -> CriterionVerdict:
+        score = min(features.diameter_mm / SCORING.diameter_mm_threshold, 2.0) / 2
+        if features.diameter_is_estimated:
+            return CriterionVerdict(
+                name="Diameter",
+                score=score,
+                band=RiskBand.NOT_ASSESSED,
+                detail=(
+                    f"~{features.diameter_mm:.1f} mm at an assumed scale "
+                    "(no calibration; not scored)"
+                ),
+            )
+        return CriterionVerdict(
+            name="Diameter",
+            score=score,
+            band=(
+                RiskBand.LOW
+                if features.diameter_mm <= SCORING.diameter_mm_threshold
+                else RiskBand.ELEVATED
+            ),
+            detail=f"{features.diameter_mm:.1f} mm",
         )
 
     def analyze_pair(

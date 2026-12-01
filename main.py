@@ -13,7 +13,7 @@ import argparse
 import sys
 from pathlib import Path
 
-from PIL import Image
+from PIL import Image, ImageOps, UnidentifiedImageError
 
 from mole_analyzer.analyzer import MoleAnalyzer
 from mole_analyzer.report import save_annotated_overlay, save_json_report, save_text_summary
@@ -21,7 +21,12 @@ from mole_analyzer.segmentation import SegmentationError
 
 
 def run_cli(image_path: str, pixels_per_mm: float | None, out_dir: str):
-    image = Image.open(image_path)
+    try:
+        image = ImageOps.exif_transpose(Image.open(image_path)).convert("RGB")
+    except (OSError, UnidentifiedImageError) as e:
+        print(f"Could not open image {image_path!r}: {e}", file=sys.stderr)
+        sys.exit(1)
+
     analyzer = MoleAnalyzer(pixels_per_mm=pixels_per_mm)
 
     try:
@@ -49,6 +54,9 @@ def main():
     parser.add_argument("--ppm", type=float, default=None, help="Calibration: pixels per millimeter")
     parser.add_argument("--out", default="output", help="Output directory for CLI report (default: ./output)")
     args = parser.parse_args()
+
+    if args.ppm is not None and args.ppm <= 0:
+        parser.error("--ppm must be a positive number")
 
     if args.cli:
         run_cli(args.cli, args.ppm, args.out)
